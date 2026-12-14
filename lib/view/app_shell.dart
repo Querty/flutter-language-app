@@ -44,6 +44,7 @@ class _SwipeTabsState extends State<SwipeTabs> {
         destinations: const [
           NavigationDestination(icon: Icon(Icons.movie), label: 'Media'),
           NavigationDestination(icon: Icon(Icons.style), label: 'Flashcards'),
+          NavigationDestination(icon: Icon(Icons.settings), label: 'Settings'),
         ],
       ),
     );

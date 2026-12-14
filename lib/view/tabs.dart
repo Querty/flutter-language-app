@@ -18,21 +18,21 @@ class _MediaViewState extends State<MediaView> {
   final _promptController = TextEditingController();
 
     void _onWordTap(String word, Offset pos) {
-    final meanings = widget.viewModel.meaningsFor(word);
+    final translation = widget.viewModel.translationFor(word);
     showWordPopup(
       context,
       word,
       pos,
-      meanings,
-      onAddToFlashcards: () => _addToFlashcards(word, meanings),
+      translation,
+      onAddToFlashcards: (back) => _addToFlashcards(word, back),
     );
   }
 
-  Future<void> _addToFlashcards(String word, List<String> meanings) async {
+  Future<void> _addToFlashcards(String word, String back) async {
     final fvm = widget.flashcardsViewModel;
     final deckId = await showDeckPicker(context, fvm);
     if (deckId == null) return;
-    fvm.addCard(deckId, word, meanings.join(', '));
+    fvm.addCard(deckId, word, back);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text('Added "$word" to ${fvm.deckById(deckId)?.title}'),
@@ -66,7 +66,7 @@ class _MediaViewState extends State<MediaView> {
                     Expanded(
                       child: _Dropdown<String>(
                         value: vm.flag,
-                        items: MediaViewModel.flags,
+                        items: vm.availableFlags,
                         onChanged: vm.setFlag,
                       ),
                     ),
@@ -89,25 +89,40 @@ class _MediaViewState extends State<MediaView> {
                   ],
                 ),
                 const SizedBox(height: 24),
-                                TappableText(
-                  vm.title,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.headlineSmall,
-                  onWordTap: _onWordTap,
-                ),
-                const SizedBox(height: 16),
-                Expanded(
-                  child: Scrollbar(
-                    child: SingleChildScrollView(
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: TappableText(
-                          vm.body,
-                          onWordTap: _onWordTap,
-                        ),
-                      ),
-                    ),
+                               if (vm.generating)
+                  SizedBox(
+                    height: Theme.of(context).textTheme.headlineSmall!.fontSize! * 1.3,
+                  )
+                else
+                  TappableText(
+                    vm.title,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.headlineSmall,
+                    onWordTap: _onWordTap,
                   ),
+                const SizedBox(height: 16),
+                                Expanded(
+                  child: vm.generating
+                      ? const Center(child: CircularProgressIndicator())
+                      : vm.error != null
+                          ? Center(
+                              child: Text(
+                                vm.error!,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Colors.red),
+                              ),
+                            )
+                          : Scrollbar(
+                              child: SingleChildScrollView(
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  child: TappableText(
+                                    vm.body,
+                                    onWordTap: _onWordTap,
+                                  ),
+                                ),
+                              ),
+                            ),
                 ),
                 const SizedBox(height: 16),
                 Row(
@@ -126,7 +141,7 @@ class _MediaViewState extends State<MediaView> {
                     ),
                     const SizedBox(width: 12),
                     FilledButton(
-                      onPressed: _onOk,
+                      onPressed: vm.generating ? null : _onOk,
                       child: const Text('Ok'),
                     ),
                   ],
@@ -139,7 +154,6 @@ class _MediaViewState extends State<MediaView> {
     );
   }
 }
-
 /// Small bordered dropdown used by the top row.
 class _Dropdown<T> extends StatelessWidget {
   const _Dropdown({
@@ -249,8 +263,8 @@ void showWordPopup(
   BuildContext context,
   String word,
   Offset tap,
-  List<String> meanings, {
-  required VoidCallback onAddToFlashcards,
+  Future<String?> translation, {
+  required void Function(String back) onAddToFlashcards,
 }) {
   showGeneralDialog(
     context: context,
@@ -290,37 +304,47 @@ void showWordPopup(
                           ?.copyWith(fontWeight: FontWeight.bold),
                     ),
                     const Divider(height: 16),
-                    // Row 2: the three meanings
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (var i = 0; i < meanings.length; i++)
-                          Expanded(
-                            child: Text(
-                              '${i + 1}. ${meanings[i]}',
-                              style: Theme.of(ctx).textTheme.bodySmall,
+                    // Row 2: the translation from the dictionary
+                    FutureBuilder<String?>(
+                      future: translation,
+                      builder: (_, snap) {
+                        final done =
+                            snap.connectionState == ConnectionState.done;
+                        final result = snap.data;
+                        final text = !done
+                            ? 'Looking up…'
+                            : snap.hasError
+                                ? 'Lookup failed: ${snap.error}'
+                                : result ?? 'No translation found';
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(text,
+                                style: Theme.of(ctx).textTheme.bodyMedium),
+                            const SizedBox(height: 8),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton.icon(
+                                icon: const Icon(Icons.add),
+                                label: const Text('Add to flashcards'),
+                                onPressed: result == null
+                                    ? null
+                                    : () {
+                                        Navigator.of(ctx).pop();
+                                        onAddToFlashcards(result);
+                                      },
+                              ),
                             ),
-                          ),
-                      ],
+                          ],
+                        );
+                      },
                     ),
-                                        // ...after the Row with the three meanings:
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton.icon(
-                        icon: const Icon(Icons.add),
-                        label: const Text('Add to flashcards'),
-                        onPressed: () {
-                          Navigator.of(ctx).pop();
-                          onAddToFlashcards();
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
+                  ], // end of Column children
+                ), // end of Column
+              ), // end of Padding
+            ), // end of Material
+          ), // end of Positioned
         ],
       );
     },
